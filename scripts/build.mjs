@@ -65,7 +65,7 @@ function listenOnBlock({ compact = false } = {}) {
 // ONE domain constant (Oksana arch v1 §2). Every absolute internal URL —
 // canonical, sitemap, JSON-LD, OG — derives from SITE_URL. Domain switch =
 // change this one line + rebuild + 301 map at the host.
-const SITE_URL = "https://awa-website.netlify.app"; // interim host until the real domain lands
+const SITE_URL = "https://actwithoutasking.com"; // Netlify primary production domain
 // Hardcoded-host gate: hosts that must NEVER appear in emitted HTML except via
 // SITE_URL. "actwithoutasking.com" is the expected real domain — if it shows up
 // before the switch, someone hardcoded it; after the switch it IS SITE_URL and
