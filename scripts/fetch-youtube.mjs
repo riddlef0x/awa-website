@@ -17,6 +17,17 @@ const UPLOADS_FEED_URL = `https://www.youtube.com/feeds/videos.xml?channel_id=${
 const SHORTS_FEED_URL = `https://www.youtube.com/feeds/videos.xml?playlist_id=UUSH${CHANNEL_ID.slice(2)}`;
 const STALE_DAYS = 14;
 
+// Explicit site-only publication approved for this exact 15:51 cut.
+// Do not infer publication permission from unlisted URLs or apply this to other uploads.
+const APPROVED_SITE_EPISODE = {
+  videoId: "rFNCUBREaCI",
+  title: "Web MCP",
+  published: "2026-12-02",
+  url: "https://www.youtube.com/watch?v=rFNCUBREaCI",
+  thumbnail: "https://i.ytimg.com/vi/rFNCUBREaCI/hqdefault.jpg",
+  episodeNumber: 7,
+};
+
 // Episode slots are pinned by videoId. A re-title on the channel must never
 // silently reclassify a published episode (incident 1 Sep 2026: Ep1/Ep2
 // re-titled without "| Episode N" → title regex dropped both → build gate
@@ -28,6 +39,8 @@ const KNOWN_EPISODE_IDS = {
   "-cv48twm9Kw": 2,
   "qp1zBerxoaE": 3,
   "foh1JHjA8GE": 4,
+  "liH-K3p-maM": 5,
+  "RT1SYWuZzOI": 6,
 };
 
 function parseEntries(xml) {
@@ -91,7 +104,9 @@ async function classify(uploadEntries) {
 
   for (const e of uploadEntries) {
     const epMatch = e.title.match(/Episode\s+(\d+)/i);
-    const pinned = KNOWN_EPISODE_IDS[e.videoId];
+    const pinned = e.videoId === APPROVED_SITE_EPISODE.videoId
+      ? APPROVED_SITE_EPISODE.episodeNumber
+      : KNOWN_EPISODE_IDS[e.videoId];
     if (shortIds.has(e.videoId)) {
       shorts.push(toRecord(e, { isShort: true }));
     } else if (pinned) {
@@ -215,6 +230,21 @@ async function main() {
       droppedCount: dropped.length,
     };
   }
+
+  // Unlisted is a YouTube visibility state, not a site publication state.
+  // Keep Episode 7 available if the public feeds omit this owner-approved cut.
+  const conflictingEpisode = data.episodes.find(
+    (episode) => episode.episodeNumber === APPROVED_SITE_EPISODE.episodeNumber &&
+      episode.videoId !== APPROVED_SITE_EPISODE.videoId
+  );
+  if (conflictingEpisode) {
+    throw new Error("[fetch-youtube] conflict in the approved Episode 7 slot");
+  }
+  data.episodes = [
+    ...data.episodes.filter((episode) => episode.videoId !== APPROVED_SITE_EPISODE.videoId),
+    APPROVED_SITE_EPISODE,
+  ].sort((a, b) => a.episodeNumber - b.episodeNumber);
+  data.shorts = data.shorts.filter((short) => short.videoId !== APPROVED_SITE_EPISODE.videoId);
 
   await mkdir(path.dirname(DATA_PATH), { recursive: true });
   await writeFile(DATA_PATH, JSON.stringify(data, null, 2) + "\n");
