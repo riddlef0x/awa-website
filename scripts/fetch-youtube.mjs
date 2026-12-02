@@ -39,6 +39,8 @@ const KNOWN_EPISODE_IDS = {
   "-cv48twm9Kw": 2,
   "qp1zBerxoaE": 3,
   "foh1JHjA8GE": 4,
+  "liH-K3p-maM": 5,
+  "RT1SYWuZzOI": 6,
 };
 
 function parseEntries(xml) {
