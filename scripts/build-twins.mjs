@@ -235,7 +235,7 @@ const ASK_SCRIPT = `
       // and renders a visible system line below – never a silent reroute.
       var addr=addresseeOf();
       if(addr!=="both")payload.addressee=addr;
-      if(thread.length)payload.history=thread.slice(-8);
+      payload.history=thread.slice(-8);
       fetch("/api/ask",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)})
       .then(function(r){return r.json().then(function(b){return {status:r.status,body:b};});})
       .then(function(res){
@@ -288,8 +288,6 @@ const ASK_SCRIPT = `
   // Corner widget: idle ticker + expand-to-ask.
   var widget=document.getElementById("twinsWidget");
   if(!widget)return;
-  var dataEl=document.getElementById("twins-data");
-  var tickerLines=dataEl?JSON.parse(dataEl.textContent).ticker:[];
   var card=widget.querySelector(".twins-ask"),bar=widget.querySelector(".twins-bar"),
       ticker=widget.querySelector(".twins-ticker");
   ticker.textContent="Ask Robin & Tobi";
@@ -419,18 +417,14 @@ function askRootMarkup(honest = true) {
 </div>`;
 }
 
-export function buildWidget(pool) {
-  const ticker = pool.entries
-    .filter((e) => e.tickerOk)
-    .map((e) => e.lines.map((l) => l.text).sort((a, b) => a.length - b.length)[0]);
-  const payload = JSON.stringify({ ticker }).replace(/<\//g, "<\\/");
+export function buildWidget() {
   return `
 <style>${ASK_STYLES}</style>
 <div class="twins-widget" id="twinsWidget">
   <div class="twins-ask">
     <div class="twins-bar" role="button" tabindex="0" aria-expanded="false" aria-controls="twinsPanel">
       <span class="twins-dot" aria-hidden="true"></span>
-      <span class="twins-ticker"></span>
+      <span class="twins-ticker">Ask Robin &amp; Tobi</span>
       <button class="twins-dismiss" type="button" aria-label="Hide the twins dock for this visit">×</button>
     </div>
     <div class="twins-panel" id="twinsPanel">
@@ -438,7 +432,6 @@ export function buildWidget(pool) {
     </div>
   </div>
 </div>
-<script id="twins-data" type="application/json">${payload}</script>
 <script>${ASK_SCRIPT}</script>`;
 }
 
@@ -541,10 +534,10 @@ export async function buildTwins(data, siteUrl) {
   };
   await writeFile(path.join(ROOT, "netlify", "functions", "ask-data.json"), JSON.stringify(askData, null, 2));
 
-  return { widget: buildWidget(pool), twinsPage: renderTwinsPage(pool, out, buildWidget(pool), siteUrl, data.episodes.length ? data.episodes[data.episodes.length - 1].thumbnail : "") };
+  return { widget: buildWidget(pool), twinsPage: renderTwinsPage(out, siteUrl, data.episodes.length ? data.episodes[data.episodes.length - 1].thumbnail : "") };
 }
 
-function renderTwinsPage(pool, entries, widgetMarkup, siteUrl, ogImage = "") {
+function renderTwinsPage(entries, siteUrl, ogImage = "") {
   const cards = entries
     .map((e) => {
       const lines = e.lines
@@ -622,7 +615,8 @@ h2{font-size:20px;margin:32px 0 12px}
   </section>
   <p class="t-foot">Act Without Asking – a show from Axela, hosted by Robin Leonard with Tobi Webster.</p>
 </main>
-${widgetMarkup}
+<style>${ASK_STYLES}</style>
+<script>${ASK_SCRIPT}</script>
 </body>
 </html>`;
 }
