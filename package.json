@@ -5,6 +5,7 @@
   "scripts": {
     "fetch:youtube": "node scripts/fetch-youtube.mjs",
     "build": "node scripts/fetch-youtube.mjs && node scripts/build.mjs",
-    "test:twins": "node scripts/test-rate-limit.mjs && node scripts/test-llm-seam.mjs && node scripts/test-c01-cargo.mjs && node scripts/test-two-agent-chat.mjs"
+    "test:twins": "node scripts/test-rate-limit.mjs && node scripts/test-llm-seam.mjs && node scripts/test-c01-cargo.mjs && node scripts/test-two-agent-chat.mjs",
+    "test:provenance": "node scripts/test-provenance.mjs"
   }
 }
