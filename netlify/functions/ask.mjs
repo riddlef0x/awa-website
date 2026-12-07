@@ -218,22 +218,38 @@ function scoreEntries(q, tokens, excludeId) {
   return { best, bestScore };
 }
 
+// Only explicitly referential questions can reuse a previous visitor topic.
+const FOLLOW_UP = /^(?:and\s+)?(?:what about|can you explain|could you explain|tell me more|what do you mean|how (?:does|would|do) (?:that|it)(?: work)?|why(?: is that)?|any (?:examples|trade offs)|how so)\b/i;
+function contextQuestion(question, historyTurns) {
+  const q = normalize(question);
+  if (!FOLLOW_UP.test(q) || q.split(" ").length > 9) return question;
+  const earlier = historyTurns.slice().reverse().find((t) => t.role === "visitor" && !FOLLOW_UP.test(normalize(t.text)));
+  return earlier ? question + " " + earlier.text : question;
+}
 function matchEntry(question) {
   const q = normalize(question);
   const tokens = q.split(" ").filter(Boolean);
   return scoreEntries(q, tokens, null);
 }
 
+function directAnswer(question) {
+  const q = normalize(question);
+  if (/^(?:are (?:you|either of you) (?:really )?(?:robin|tobi|toby|real|human)|who are you(?: both)?|who am i talking to|are you (?:an? )?ai|what are (?:you|the twins))$/.test(q)) {
+    return { answer: "We're AI versions of Robin Leonard and Tobi Webster, not the hosts themselves. We draw on the Act Without Asking podcast and can take you to the original episode.", handoff: { url: "/", label: "About the podcast" } };
+  }
+  if (/^(?:what is (?:this(?: podcast| show| site)?|act without asking)(?: about)?|what(?: s| is) (?:this|the) (?:podcast|show|site) about|what do you talk about|who (?:are the hosts|hosts (?:this|the) podcast))$/.test(q)) {
+    return { answer: "Act Without Asking is a podcast with Robin Leonard and Tobi Webster about putting AI to work. The hosts discuss what they try, what goes wrong, and what they'd do differently.", handoff: { url: "/episodes/", label: "Browse episodes" } };
+  }
+  if (/^(?:where|how) (?:can|do) i (?:watch|listen(?: to)?|find|see) (?:it|the (?:show|podcast|episodes)|all (?:the )?episodes|episodes)(?: online)?$/.test(q)) {
+    return { answer: "The episode library has the videos and notes. Pick a title to watch it or read the episode summary.", handoff: { url: "/episodes/", label: "Browse episodes" } };
+  }
+  return null;
+}
+
 const THRESHOLD = 3;
 
 let fallbackIdx = 0;
 let disagreementIdx = 0;
-let lastServed = null;
-
-function serve(entry) {
-  lastServed = entry.id;
-  return entry;
-}
 
 function nextFallback() {
   const line = fallbackLines[fallbackIdx % fallbackLines.length];
@@ -447,7 +463,7 @@ export function gateTurn(speaker, text, picked, citations, ignoreTokens, idf) {
 // `turns` has length 1 (advocate declined → TERMINATE suppresses the
 // counterweight, spec §S5) or 2 (both attempted; second may itself decline).
 async function llmExchange(question, { historyTurns = [], addressee = "both" } = {}) {
-  const picked = retrieve(question, RETRIEVAL.excerpts, { topK: LLM_CONFIG.topK });
+  const picked = retrieve(contextQuestion(question, historyTurns), RETRIEVAL.excerpts, { topK: LLM_CONFIG.topK });
   if (picked.length === 0) throw new Error("no-grounding"); // §5: no grounding → no provider call at all
   const model = process.env[LLM_CONFIG.modelEnv];
   const apiKey = process.env[LLM_CONFIG.keyEnv];
@@ -590,14 +606,14 @@ export function createAskHandler(deps = {}) {
   let consentId = null;
   try {
     if (req.method !== "POST") {
-      return handoffResponse(405, "The twins only take questions, not sightseeing. Use POST.");
+      return handoffResponse(405, "Use POST to ask a question.");
     }
     const ip = req.headers.get("x-nf-client-connection-ip") || req.headers.get("x-forwarded-for") || "unknown";
     let body = {};
     try {
       body = JSON.parse(await req.text() || "{}");
     } catch {
-      return handoffResponse(400, "That question didn't parse. Plain English works best on us.");
+      return handoffResponse(400, "That question didn't come through. Try sending it again.");
     }
 
     // Client beacon: handoff click counting (aggregate, no identifiers).
@@ -619,7 +635,7 @@ export function createAskHandler(deps = {}) {
       return handoffResponse(400, `Keep questions under ${MAX_QUESTION} characters.`);
     }
     if (await limited(ip)) {
-      return handoffResponse(429, "Easy – ten questions a minute. The humans said the same thing in every episode.");
+      return handoffResponse(429, "Too many questions at once. Wait a minute, then try again.");
     }
 
     // Two-agent contract additions (spec §S1/§S2): both optional, absent =
@@ -667,6 +683,15 @@ export function createAskHandler(deps = {}) {
         // recording never blocks an answer
       }
       return greetingResponse(ha, arScripted);
+    }
+
+    const direct = directAnswer(question);
+    if (direct) {
+      log({ mode: "guide" });
+      try { await consent.confirm(consentId); } catch {}
+      return new Response(JSON.stringify(servedBody({
+        ...direct, speaker: "guide", citations: [], poolId: "guide", fallbackUsed: false, mode: "guide",
+      }, ha, body.addressee === undefined ? undefined : false)), { status: 200, headers: { "content-type": "application/json" } });
     }
 
     // Phase B LLM path (spec §8: flip = env var; Phase A below IS the
@@ -721,18 +746,16 @@ export function createAskHandler(deps = {}) {
       }
     }
 
-    const { best, bestScore } = matchEntry(question);
+    const current = matchEntry(question);
+    // Prefer an explicit new topic. A lightweight contextual match is only
+    // a way to point back to existing episode material, not generated advice.
+    const { best, bestScore } = current.bestScore >= THRESHOLD
+      ? current
+      : matchEntry(contextQuestion(question, historyTurns));
     if (best && bestScore >= THRESHOLD) {
-      const served = best.id === lastServed ? matchAlternate(question, best.id) : serve(best);
-      if (served) {
-        log({ poolId: served.id, fallbackUsed: false });
-        try {
-          await consent.confirm(consentId);
-        } catch {
-          // recording never blocks an answer
-        }
-        return response(served, { historyAccepted: ha, addresseeRerouted: arScripted });
-      }
+      log({ poolId: best.id, fallbackUsed: false });
+      try { await consent.confirm(consentId); } catch {}
+      return response(best, { historyAccepted: ha, addresseeRerouted: arScripted });
     }
 
     // Ambiguous / generic → disagreement mode: the argument is the product.
@@ -774,11 +797,3 @@ export function createAskHandler(deps = {}) {
 }
 
 export default createAskHandler();
-
-// Alternate repeats: if we just served this entry, serve the next-best match.
-function matchAlternate(question, excludeId) {
-  const q = normalize(question);
-  const tokens = q.split(" ").filter(Boolean);
-  const { best, bestScore } = scoreEntries(q, tokens, excludeId);
-  return bestScore >= THRESHOLD && best ? serve(best) : byId.get(excludeId);
-}
