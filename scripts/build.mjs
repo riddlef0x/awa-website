@@ -5,6 +5,7 @@ import { readFile, writeFile, mkdir, copyFile } from "node:fs/promises";
 import { buildTwins } from "./build-twins.mjs";
 import { writeRetrievalIndex } from "./build-retrieval.mjs";
 import { EPISODE_TRANSCRIPTS } from "./episode-transcripts.mjs";
+import { ELARA_AVATAR, getProvenance, provenanceCSS, renderProvenance } from "./provenance.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -682,6 +683,9 @@ ${FACADE_SCRIPT}
   .about .host{margin-bottom:22px}
   .about .host strong{display:block;font-size:17px;margin-bottom:4px}
   .about .host span{color:var(--muted);font-size:14px}
+  .about .editorial-profile{display:grid;grid-template-columns:48px minmax(0,1fr);gap:12px;align-items:start}
+  .about .editorial-profile img{border-radius:50%;width:48px;height:48px;object-fit:cover;border:1px solid #556380}
+  ${provenanceCSS}
   `;
 
   const MOTION_TILT_JS = `<script>
@@ -892,6 +896,7 @@ ${MOTION_TILT_JS}
   // /articles/[slug], /about). Transcript slots stay gated until Kate's four
   // passes land Wed 2 Sept midday — episode pages ship with an honest
   // "coming soon" slot until then, same pass fills them, no second merge. ----
+  const editorial = JSON.parse(await readFile(path.join(ROOT, "data", "editorial-provenance.json"), "utf8"));
   const articlesByEpisode = new Map(ARTICLES.map((a) => [a.episodeNumber, a]));
   const podcastSeriesRef = { "@type": "PodcastSeries", name: "Act Without Asking", url: SITE_URL };
   const cleanEpTitle = (ep) => ep.title.replace(/\s*\|\s*Episode\s+\d+\s*$/i, "").trim();
@@ -918,6 +923,16 @@ ${MOTION_TILT_JS}
     const slug = episodeSlug(ep);
     const article = articlesByEpisode.get(ep.episodeNumber);
     const extras = EPISODE_EXTRAS[ep.episodeNumber] ?? {};
+    const episodeRecord = editorial.episodes[ep.videoId];
+    const provenance = renderProvenance({
+      kind: "episode", entry: ep, ledger: episodeRecord?.ledger,
+      siteEvents: [
+        { kind: ep.videoId === "rFNCUBREaCI" ? "record" : "release", date: ep.published, detail: ep.videoId === "rFNCUBREaCI"
+          ? "The Web MCP episode was listed on the Act Without Asking website."
+          : "This episode was released on YouTube." },
+        ...(episodeRecord?.siteEvents ?? []),
+      ],
+    });
     const articleSection = article
       ? `
       <div class="transcript-slot">
@@ -942,6 +957,7 @@ ${MOTION_TILT_JS}
       <p class="dek">${escapeHtml(epDek(ep))}</p>
       <a class="btn" href="${escapeHtml(ytUtm(ep.url, { medium: "episode_page", campaign: "watch", content: slug }))}" target="_blank" rel="noopener">Watch on YouTube</a>
       ${FACADE_SCRIPT}
+      ${provenance}
       ${articleSection}
       ${transcriptSlot}
     </div>
@@ -979,6 +995,10 @@ ${MOTION_TILT_JS}
 
   function articleRoute(article) {
     const ep = episodesByNumber.get(article.episodeNumber);
+    const articleRecord = editorial.articles[article.slug];
+    const disclosure = { kind: "article", entry: article, ledger: articleRecord?.ledger, siteEvents: articleRecord?.siteEvents, archive: articleRecord?.archive };
+    const provenance = renderProvenance(disclosure);
+    const { credits } = getProvenance(disclosure);
     const watch = ep
       ? `<p><a class="article-watch" href="${escapeHtml(ytUtm(ep.url, { medium: "article", campaign: "watch", content: article.slug }))}" target="_blank" rel="noopener">Watch Episode ${article.episodeNumber} →</a></p>`
       : "";
@@ -989,6 +1009,7 @@ ${MOTION_TILT_JS}
       <p class="kicker">Read · Episode ${String(article.episodeNumber).padStart(2, "0")}</p>
       <h1 class="legal-title">${article.title}</h1>
       <p class="dek">${article.dek}</p>
+      ${provenance}
       ${article.body.map((p) => `<p>${p}</p>`).join("\n      ")}
       ${watch}
     </div>
@@ -1000,10 +1021,13 @@ ${MOTION_TILT_JS}
       description: article.dek,
       image: ep?.thumbnail,
       datePublished: ep?.published,
-      author: [
-        { "@type": "Person", name: "Robin Leonard" },
-        { "@type": "Person", name: "Tobi Webster" },
-      ],
+      author: credits.aiWriter
+        ? { "@type": "SoftwareApplication", name: "Elara", applicationCategory: "AI editorial assistant" }
+        : credits.humanWriter ? { "@type": "Person", name: credits.humanWriter } : [
+            { "@type": "Person", name: "Robin Leonard" },
+            { "@type": "Person", name: "Tobi Webster" },
+          ],
+      ...(credits.editor.length ? { editor: credits.editor.map(name => ({ "@type": "Person", name })) } : {}),
       publisher: { "@type": "Organization", name: "Act Without Asking" },
       mainEntityOfPage: `${SITE_URL}/articles/${article.slug}/`,
       isPartOf: podcastSeriesRef,
@@ -1046,6 +1070,11 @@ ${data.episodes.map((e) => episodeCard(e, { internal: true })).join("\n")}
       <div class="host">
         <strong>Tobi Webster — co-host</strong>
         <span>Robin's consulting partner at Axela, their AI-first consulting practice. Brings the business and operations side of every conversation.</span>
+      </div>
+      <div class="host editorial-profile">
+        <img src="${ELARA_AVATAR}" alt="" width="48" height="48" decoding="async">
+        <div><strong>Elara · AI researcher and writer</strong>
+        <span>AI-generated avatar. Elara works on AWA’s editorial coverage. Article histories show what she wrote or assisted with, and what Robin or Tobi edited or approved, when those contributions are recorded.</span></div>
       </div>
       <p>New episodes on <a href="${ytUtm(YOUTUBE_CHANNEL, { medium: "about_page", campaign: "channel" })}" target="_blank" rel="noopener">YouTube</a> — and in your inbox if you <a href="/subscribe/">subscribe</a>.</p>
     </div>
@@ -1172,6 +1201,7 @@ ${ARTICLES.filter((a) => episodesByNumber.has(a.episodeNumber)).map((a) => `- [$
   // (DIST does not exist yet) and the .catch would silently drop the file.
   await copyFile(path.join(ROOT, "assets", "favicon.ico"), path.join(DIST, "favicon.ico"));
   await copyFile(path.join(ROOT, "assets", "og-card.png"), path.join(DIST, "og-card.png"));
+  await copyFile(path.join(ROOT, "assets", ELARA_AVATAR.slice(1)), path.join(DIST, ELARA_AVATAR.slice(1)));
   await mkdir(path.join(DIST, "subscribe"), { recursive: true });
   await mkdir(path.join(DIST, "privacy"), { recursive: true });
   await mkdir(path.join(DIST, "episodes"), { recursive: true });

@@ -1,0 +1,14 @@
+{
+  "articles": {
+    "ai-harness-over-model": { "siteEvents": [{ "date": "2026-09-01", "kind": "record", "detail": "The article was added to the site’s article archive." }] },
+    "multiplayer-agents": { "siteEvents": [{ "date": "2026-09-01", "kind": "record", "detail": "The article was added to the site’s article archive." }] },
+    "agent-memory": { "siteEvents": [{ "date": "2026-09-01", "kind": "record", "detail": "The article was added to the site’s article archive." }] },
+    "we-moved-onto-buzz": { "siteEvents": [{ "date": "2026-09-01", "kind": "record", "detail": "The article was added to the site’s article archive. Its write-up records the on-air statistic correction from 25% to 23%." }] }
+  },
+  "episodes": {
+    "IT1CxSch6x4": { "siteEvents": [{ "date": "2026-09-03", "kind": "record", "detail": "The transcript was added to the episode page." }] },
+    "-cv48twm9Kw": { "siteEvents": [{ "date": "2026-09-03", "kind": "record", "detail": "The transcript was added to the episode page." }] },
+    "qp1zBerxoaE": { "siteEvents": [{ "date": "2026-09-03", "kind": "record", "detail": "The transcript was added to the episode page." }] },
+    "foh1JHjA8GE": { "siteEvents": [{ "date": "2026-09-03", "kind": "record", "detail": "The transcript was added to the episode page." }] }
+  }
+}
