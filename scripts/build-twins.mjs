@@ -41,6 +41,22 @@ const TWINS_LABELS = { robin: "Robin", tobi: "Tobi" };
 const TWINS_TWIN_LINE = "We are the digital twins of Robin and " + TWINS_LABELS.tobi + ".";
 
 const ASK_STYLES = `
+.twins-intro{padding:14px 14px 0}
+.twins-intro strong{display:block;font-size:16px;margin-bottom:2px}
+.twins-intro p{color:#A9B8CC;font-size:13px;line-height:1.45;margin:0 0 8px}
+.twins-starters{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 9px}
+.twins-starters button,.twins-reset,.twins-clip{color:#C8FF3D;border:1px solid #42554E;background:#131E33;border-radius:8px;padding:7px 10px;cursor:pointer;font-size:12px;line-height:1.3}
+.twins-reset{float:right}
+.twins-status{font-size:12px;color:#A9B8CC;margin:0 14px}
+.twins-log .twins-a{background:#182743;border:1px solid #2B3B54;border-radius:10px;padding:9px 10px;margin:8px 0;font-size:14px}
+.twins-a strong{display:block;margin-bottom:3px;color:#C8FF3D}
+.twins-log .twins-q{margin:12px 0 8px auto;border-radius:10px;background:#273A52;padding:7px 10px;max-width:86%;width:fit-content}
+.twins-sources{display:flex;gap:5px;flex-wrap:wrap;margin:7px 0 9px}
+.twins-player iframe{display:block;border:0;width:100%;aspect-ratio:16/9;border-radius:8px;background:#0A1628}
+.twins-player a,.twins-player button{display:inline-block;margin:5px 8px 8px 0;color:#C8FF3D;background:none;border:0;font:inherit;cursor:pointer}
+.twins-ask [hidden]{display:none!important}
+.twins-ask button:focus-visible,.twins-ask a:focus-visible,.twins-input:focus-visible{outline:2px solid #C8FF3D;outline-offset:2px}
+.twins-row .twins-input{min-width:135px}
 .twins-ask{background:#131E33;border:1px solid #22304A;border-radius:12px;color:#F4F7FB;box-shadow:0 8px 24px rgba(0,0,0,.35)}
 .twins-log{max-height:300px;overflow-y:auto;padding:4px 12px 0;font-size:13px;line-height:1.45}
 .twins-q{color:#F4F7FB;margin:8px 0 2px;font-weight:600}
@@ -114,7 +130,8 @@ const ASK_SCRIPT = `
     var log=root.querySelector(".twins-log"),input=root.querySelector(".twins-input"),
         go=root.querySelector(".twins-go"),err=root.querySelector(".twins-err"),
         hp=root.querySelector(".twins-hp"),avs=[].slice.call(root.querySelectorAll(".twins-avatar")),
-        hint=root.querySelector(".twins-hint");
+        hint=root.querySelector(".twins-hint"),status=root.querySelector(".twins-status"),
+        starter=root.querySelector(".twins-starters"),reset=root.querySelector(".twins-reset");
     if(!log||!input||!go)return;
     var busy=false;
     // Two-agent thread layer (spec S1/S6): the visitor's browser holds the
@@ -128,7 +145,7 @@ const ASK_SCRIPT = `
     // this file and cross-checked against ask.mjs's export by
     // scripts/test-two-agent-chat.mjs, so the two can never drift apart.
     var THREAD_CAP=${TWINS_THREAD_TURN_CAP};
-    var thread=[],asked=0;
+    var thread=[],asked=0,lastPlayer=null;
     // P2-2 avatar state: exactly one of advocate/counterweight on = that
     // roster value on the wire; both on (default) = field ABSENT (server
     // default path untouched); both off = asking disabled (at-least-one
@@ -155,25 +172,59 @@ const ASK_SCRIPT = `
       if(href){var a=document.createElement("a");a.href=href;a.textContent=label||href;a.style.marginLeft="6px";e.appendChild(a);}
       log.appendChild(e);
     }
-    function citeLine(c){
-      var cEl=document.createElement("div");cEl.className="twins-cite";
-      cEl.textContent="From Episode "+c.episode+(c.timestamp?" · "+c.timestamp:"");
-      log.appendChild(cEl);
+    function addAnswer(speaker,text){
+      var block=document.createElement("div");block.className="twins-a";
+      if(speaker){var n=document.createElement("strong");n.textContent=speaker;block.appendChild(n);}
+      var body=document.createElement("div");body.textContent=text;block.appendChild(body);log.appendChild(block);
+    }
+    function moment(c){
+      if(!c||!Number.isInteger(c.episode)||c.episode<1||!c.videoId||!/^[A-Za-z0-9_-]{11}$/.test(c.videoId))return null;
+      var stamp=String(c.timestamp||"");if(!/^(?:[0-9]{1,3}:)?[0-9]{1,2}:[0-5][0-9]$/.test(stamp))return null;
+      var n=stamp.split(":").reduce(function(acc,x){return 60*acc+Number(x);},0);
+      return {stamp:stamp,time:n,id:c.videoId,episode:c.episode};
+    }
+    function playMoment(m,button){
+      if(lastPlayer)lastPlayer.remove();
+      var div=document.createElement("div");div.className="twins-player";
+      var iframe=document.createElement("iframe");iframe.title="Act Without Asking episode "+m.episode+" at "+m.stamp;
+      iframe.src="https://www.youtube-nocookie.com/embed/"+m.id+"?start="+m.time+"&rel=0&autoplay=1";
+      iframe.allow="autoplay; encrypted-media; picture-in-picture; fullscreen";iframe.allowFullscreen=true;
+      var link=document.createElement("a");link.href="https://www.youtube.com/watch?v="+m.id+"&t="+m.time+"s";
+      link.target="_blank";link.rel="noopener noreferrer";link.textContent="Open on YouTube";
+      var close=document.createElement("button");close.type="button";close.textContent="Close clip";
+      close.addEventListener("click",function(){div.remove();lastPlayer=null;button.focus();});
+      div.appendChild(iframe);div.appendChild(link);div.appendChild(close);
+      button.closest(".twins-sources").after(div);lastPlayer=div;close.focus();div.scrollIntoView({block:"nearest"});
+    }
+    function sourceLines(sources){
+      var seen={},row=document.createElement("div");row.className="twins-sources";
+      sources.forEach(function(c){
+        var m=moment(c);if(!m)return;var key=m.id+":"+m.time;if(seen[key]||row.children.length>=3)return;seen[key]=true;
+        var b=document.createElement("button");b.type="button";b.className="twins-clip";b.textContent="▶ Play Ep "+m.episode+" · "+m.stamp;
+        b.addEventListener("click",function(){playMoment(m,b);});row.appendChild(b);
+      });
+      if(row.children.length){log.appendChild(row);return true;}
+      return false;
     }
     function handoffLink(b){
+      var url;try{url=new URL(b.handoff.url,location.origin);}catch(e){return;}
+      var onSite=url.origin===location.origin||url.origin==="https://awa-website.netlify.app";
+      if(onSite){if(!["/","/episodes/","/articles/","/about/"].includes(url.pathname))return;}
+      else if(url.origin!=="https://www.youtube.com"||url.pathname!=="/watch"||!/^[A-Za-z0-9_-]{11}$/.test(url.searchParams.get("v")||""))return;
       var h=document.createElement("a");h.className="twins-handoff";
-      h.href=b.handoff.url+"&utm_source=awa_site&utm_medium=twins&utm_campaign=handoff&utm_content="+encodeURIComponent(b.poolId||"fallback");
-      h.target="_blank";h.rel="noopener";h.textContent=b.handoff.label||"Watch the episode";
-      h.addEventListener("click",function(){try{navigator.sendBeacon("/api/ask",JSON.stringify({kind:"handoff-click",poolId:b.poolId}));}catch(e){}});
-      log.appendChild(h);
+      if(onSite)h.href=url.pathname;
+      else{url.searchParams.set("utm_source","awa_site");url.searchParams.set("utm_medium","twins");h.href=url.href;h.target="_blank";h.rel="noopener noreferrer";}
+      h.textContent=b.handoff.label||"Browse episodes";log.appendChild(h);
     }
     function ask(){
       if(busy)return;
       if(asked>=THREAD_CAP){sysLine("That's the ten questions for this visit – the twins are handing you over to the episodes.","/episodes/","Watch the episodes");return;}
       var q=input.value.trim();if(!q)return;
-      err.hidden=true;busy=true;go.disabled=true;
+      err.hidden=true;busy=true;go.disabled=true;if(reset)reset.disabled=true;
+      if(status)status.textContent="Checking the podcast…";
+      if(starter)starter.hidden=true;
       var qEl=document.createElement("div");qEl.className="twins-q";qEl.textContent="You: "+q;log.appendChild(qEl);
-      input.value="";
+      input.value="";log.scrollTop=log.scrollHeight;
       // C01: source names the surface (page vs widget) for the anonymous
       // consent record; the honeypot field is sent back only if a bot filled it.
       var payload={question:q,source:root.closest("#twinsWidget")?"widget":"twins"};
@@ -189,33 +240,41 @@ const ASK_SCRIPT = `
       .then(function(r){return r.json().then(function(b){return {status:r.status,body:b};});})
       .then(function(res){
         var b=res.body||{};
-        // Refused-history honesty line (spec S1.3): visible, never a silent
-        // continuity pretence. Copy is a Kate register surface at preview;
-        // the battery asserts PRESENCE (historyAccepted:false + a visible
-        // line), never this literal string.
-        if(b.historyAccepted===false)sysLine("We couldn't carry the earlier messages into this answer, so this reply starts fresh from your latest question.");
-        if(b.addresseeRerouted)sysLine("Both chairs took that one.");
+        if(res.status>=400||(!b.answer&&!b.turns)){
+          qEl.remove();input.value=q;err.textContent=res.status===429?"Too many questions just now. Try again in a minute.":"That question didn't go through. Try again.";err.hidden=false;return;
+        }
+        thread.push({role:"visitor",text:q});
+        if(b.historyAccepted===false)sysLine("I couldn't use the earlier turns. This answer starts from your latest question.");
+        if(b.addresseeRerouted)sysLine("Both twins answered this one.");
+        var sources=[];
         if(b.turns&&b.turns.length){
           b.turns.forEach(function(t){
-            var aEl=document.createElement("div");aEl.className="twins-a";
-            aEl.textContent=(t.speaker==="robin-twin"?${JSON.stringify(TWINS_LABELS.robin)}:${JSON.stringify(TWINS_LABELS.tobi)})+": "+t.text;log.appendChild(aEl);
-            if(t.citations&&t.citations.length)citeLine(t.citations[0]);
+            addAnswer(t.speaker==="robin-twin"?"Robin":"Tobi",t.text);
+            if(t.citations)sources=sources.concat(t.citations);
             thread.push({role:"agent",text:t.text});
           });
         }else if(b.answer){
-          var aEl=document.createElement("div");aEl.className="twins-a";aEl.textContent=b.answer;log.appendChild(aEl);
-          if(b.citations&&b.citations.length)citeLine(b.citations[0]);
-          thread.push({role:"agent",text:b.answer});
+          var answer=b.answer;
+          if(b.mode==="fallback")answer="We don't have a good answer from the show for that yet. Try a different question or browse the episodes.";
+          var parts=answer.split(/\\n+/).filter(Boolean);
+          parts.forEach(function(line){
+            var m=/^(Robin|Tobi)-twin:\\s*(.+)$/.exec(line);
+            addAnswer(m?m[1]:"",m?m[2]:line);
+          });
+          sources=b.citations||[];
+          thread.push({role:"agent",text:answer});
         }
-        if(b.handoff&&b.handoff.url)handoffLink(b);
+        if(!sourceLines(sources)&&b.handoff&&b.handoff.url)handoffLink(b);
         asked+=1;
-        if(asked>=THREAD_CAP)sysLine("That's the ten questions for this visit – the twins are handing you over to the episodes.","/episodes/","Watch the episodes");
+        if(asked>=THREAD_CAP)sysLine("You've reached the ten-question limit for this chat. Start fresh or watch the episodes.","/episodes/","Browse episodes");
       })
-      .catch(function(){err.textContent="The twins lost the thread for a second. Try again – or watch the real thing.";err.hidden=false;})
-      .finally(function(){busy=false;syncAvatars();log.scrollTop=log.scrollHeight;});
+      .catch(function(){qEl.remove();input.value=q;err.textContent="Couldn't connect. Your question is ready to retry.";err.hidden=false;})
+      .finally(function(){busy=false;syncAvatars();if(reset)reset.disabled=false;if(status)status.textContent="";log.scrollTop=log.scrollHeight;});
     }
     go.addEventListener("click",ask);
-    input.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();ask();}});
+    input.addEventListener("keydown",function(e){if(e.key==="Enter"&&!e.isComposing){e.preventDefault();ask();}});
+    if(starter)starter.addEventListener("click",function(e){var b=e.target.closest("button[data-question]");if(!b||busy)return;input.value=b.getAttribute("data-question");ask();});
+    if(reset)reset.addEventListener("click",function(){if(busy)return;thread=[];asked=0;lastPlayer=null;log.replaceChildren();err.hidden=true;if(starter)starter.hidden=false;input.value="";input.focus();});
     syncAvatars();
   }
   // P2-2 fix (found by the identity probe): the widget nests .twins-ask
@@ -233,9 +292,7 @@ const ASK_SCRIPT = `
   var tickerLines=dataEl?JSON.parse(dataEl.textContent).ticker:[];
   var card=widget.querySelector(".twins-ask"),bar=widget.querySelector(".twins-bar"),
       ticker=widget.querySelector(".twins-ticker");
-  var idx=0,paused=false,timer=setInterval(next,25000);
-  function next(){if(paused||!tickerLines.length)return;idx=(idx+1)%tickerLines.length;ticker.textContent=tickerLines[idx];}
-  ticker.textContent=tickerLines[0]||"";
+  ticker.textContent="Ask Robin & Tobi";
   function setOpen(o){card.classList.toggle("twins-open",o);bar.setAttribute("aria-expanded",o?"true":"false");
     if(docked.matches){
       // Robin 23 Sep: expanded = bottom sheet pinned to the viewport bottom
@@ -246,7 +303,7 @@ const ASK_SCRIPT = `
       if(barEl)barEl.style.display=o?"none":"";
       sizeToBar();
     }
-    if(o){paused=true;clearInterval(timer);var i=widget.querySelector(".twins-input");if(i)setTimeout(function(){i.focus();},60);}}
+    if(o){var i=widget.querySelector(".twins-input");if(i)setTimeout(function(){i.focus();},60);}}
   var docked=window.matchMedia("(max-width: 640px)");
   bar.addEventListener("click",function(){setOpen(!card.classList.contains("twins-open"));});
   bar.addEventListener("keydown",function(e){
@@ -264,8 +321,6 @@ const ASK_SCRIPT = `
     setOpen(false);
     bar.focus();
   });
-  card.addEventListener("mouseenter",function(){paused=true;});
-  card.addEventListener("mouseleave",function(){paused=!card.classList.contains("twins-open");});
   // Robin 23 Sep: the floating dock must be dismissible. The × hides the dock
   // for THIS VISIT only (sessionStorage); the next visit restores it. It is a
   // distinct control from open/close and never fires on a bar toggle.
@@ -337,17 +392,27 @@ function askRootMarkup(honest = true) {
   // invariant (Oksana stamp 24 Sep): both out = Ask disabled + visible hint –
   // no silent coercion, the visible state matches the wire addressee.
   return `<div class="twins-ask">
-  <span class="twins-tag">AI twins – may be wrong</span>
-  <div class="twins-log" aria-live="polite"><div class="twins-sys">${TWINS_TWIN_LINE} We argue the show's positions – not the hosts.</div></div>
+  <div class="twins-intro">
+    <button type="button" class="twins-reset">New chat</button>
+    <strong>Ask Robin &amp; Tobi</strong>
+    <p>Two AI twins, not the hosts. Get their perspectives from the show, then play the part they’re drawing on.</p>
+    <div class="twins-starters" aria-label="Example questions">
+      <button type="button" data-question="What is Act Without Asking?">About the show</button>
+      <button type="button" data-question="How do you give an AI agent memory?">Give AI memory</button>
+      <button type="button" data-question="When should I use multiple agents?">Use multiple agents</button>
+    </div>
+  </div>
+  <div class="twins-log" aria-live="polite" aria-label="Conversation"></div>
+  <p class="twins-status" role="status"></p>
   <div class="twins-row">
     <div class="twins-who" role="group" aria-label="Who answers">
       <button type="button" class="twins-avatar" data-twin="advocate" aria-pressed="true"><span class="twins-mono" aria-hidden="true">R</span><span class="twins-av-name">${TWINS_LABELS.robin}</span></button>
       <button type="button" class="twins-avatar" data-twin="counterweight" aria-pressed="true"><span class="twins-mono" aria-hidden="true">T</span><span class="twins-av-name">${TWINS_LABELS.tobi}</span></button>
     </div>
-    <input class="twins-input" maxlength="280" placeholder="Ask the twins…" aria-label="Ask the twins">
+    <input class="twins-input" maxlength="280" placeholder="What do you want to figure out?" aria-label="Ask the twins">
     <button class="twins-go">Ask</button>
   </div>
-  <p class="twins-err" hidden></p>
+  <p class="twins-err" role="alert" hidden></p>
   <p class="twins-hint" hidden>Pick at least one twin to ask.</p>
   ${honest ? `<p class="twins-note">Answers are drafted with the help of an AI service. We don't keep your questions – just an anonymous record that one was asked; <a href="/privacy/">what happens to your question</a>.</p>` : ""}
   <input class="twins-hp" name="website" type="text" tabindex="-1" aria-hidden="true" autocomplete="off">
@@ -540,8 +605,8 @@ h2{font-size:20px;margin:32px 0 12px}
 <main class="wrap">
   <p class="kicker">Act Without Asking</p>
   <h1>The twins</h1>
-  <p class="dek">Two AI twins, built from the show's own arguments. ${TWINS_LABELS.robin} is dry and opinionated. ${TWINS_LABELS.tobi} starts fights. Powered by the show itself, which is exactly as honest as we know how to be.</p>
-  <p class="t-honest">They may be wrong. When they're wrong, they hand you the episode – that link is the product.</p>
+  <p class="dek">Ask two AI versions of the hosts about an idea they’ve covered, get two perspectives, and play the relevant clip without leaving the chat.</p>
+  <p class="t-honest">AI responses can be wrong. Use the episode clips to hear what the hosts actually said.</p>
   <section class="t-ask">
     <h2>Ask the twins</h2>
     ${askRootMarkup(false)}
